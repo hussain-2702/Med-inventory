@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dawai Search</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#08704a"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="claude:search" content="A medicine stock list for a pharmacy counter. Add medicines with salt and rack number, search by name or salt, and mark items out of stock. Also called a pharmacy inventory search.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef4f1;--card:#fff;--ink:#10251d;--mute:#51675e;--line:#c5d6ce;--green:#08704a;--on:#fff;--red:#b3261e;--amber:#8a5300;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0c1713;--card:#15251f;--ink:#e8f3ee;--mute:#9db5ab;--line:#2d443b;--green:#4fd19c;--on:#06231a;--red:#ff8a80;--amber:#ffbd5c}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0c1713;--card:#15251f;--ink:#e8f3ee;--mute:#9db5ab;--line:#2d443b;--green:#4fd19c;--on:#06231a;--red:#ff8a80;--amber:#ffbd5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 "Atkinson Hyperlegible",system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:0 0 12px;color:var(--green)}
+input,textarea,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px;width:100%}
+#q{font-size:1.3rem;border:2px solid var(--green);padding:14px}
+button{cursor:pointer;width:auto}
+button.main{background:var(--green);color:var(--on);border:0;font-weight:700;width:100%}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+#status{color:var(--mute);margin:10px 0}
+.item{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--green);border-radius:6px;padding:10px 12px;margin-bottom:8px}
+.item.out{border-left-color:var(--red)}
+.item b{font-size:1.15rem;display:block;overflow-wrap:anywhere}
+.item small{color:var(--mute);display:block}
+.tag{font-weight:700;color:var(--green)}.out .tag{color:var(--red)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.row button{font-size:.85rem;padding:6px 10px}
+.none{border:2px solid var(--red);border-radius:8px;padding:14px;margin-bottom:8px}
+details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+summary{font-weight:700;cursor:pointer;padding:6px 0}
+form{display:grid;gap:8px;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>✚ Dawai Search</h1>
+<button class="main" id="login" hidden>Google se login karo</button>
+<div id="app" hidden>
+<input id="q" type="search" placeholder="Medicine ya salt ka naam" aria-label="Search medicine" autocomplete="off">
+<div id="status" role="status">Stock list load ho rahi hai…</div>
+<div id="list"></div>
+
+<details id="addBox"><summary>Medicine add karo</summary>
+<form id="form">
+<input id="name" placeholder="Naam + strength (e.g. Dolo 650)" required maxlength="100">
+<input id="salt" placeholder="Salt (e.g. Paracetamol)" maxlength="150">
+<input id="rack" placeholder="Rack / jagah (e.g. A2)" maxlength="30">
+<button class="main" id="save" disabled>Save medicine</button>
+</form>
+</details>
+
+<details><summary>Ek saath bahut saari add karo</summary>
+<form id="bulk">
+<textarea id="lines" rows="6" placeholder="Har line mein ek: naam, salt, rack&#10;Dolo 650, Paracetamol, A2&#10;Pan 40, Pantoprazole, B1"></textarea>
+<button class="main" id="bulkBtn" disabled>Save all</button>
+</form>
+</details>
+<p><button id="logout" type="button">Logout</button></p>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// STEP: Firebase console se apna config yahan paste karo
+const firebaseConfig = {
+  apiKey: "AIzaSyAn3e1XLdJXy_2lF5vKXqWbmmwaLmRB_3k",
+  authDomain: "rainbow-medical-5c794.firebaseapp.com",
+  projectId: "rainbow-medical-5c794",
+  storageBucket: "rainbow-medical-5c794.firebasestorage.app",
+  messagingSenderId: "351703840145",
+  appId: "1:351703840145:web:78d958764b5411e81e1630"
+};
+const $=id=>document.getElementById(id);
+let db=null,items=[],editing=null,busy=false,note="";
+const norm=s=>(s||"").toLowerCase().replace(/[^a-z0-9\u0900-\u09ff]/g,"");
+const el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text||"";if(cls)e.className=cls;return e};
+
+function dist(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c}return p[b.length]}
+
+function card(m){
+  const d=el("div","","item"+(m.out?" out":""));
+  d.append(el("b",m.name));
+  if(m.salt)d.append(el("small",m.salt));
+  d.append(el("span",(m.out?"Stock khatam":"Stock mein hai")+(m.rack?" | Rack "+m.rack:""),"tag"));
+  const row=el("div","","row");
+  const btn=(t,f)=>{const b=el("button",t);b.type="button";b.onclick=()=>f(b);row.append(b)};
+  btn(m.out?"Stock aa gaya":"Khatam mark karo",()=>save({...m,out:!m.out}));
+  btn("Edit",()=>{editing=m;$("name").value=m.name;$("salt").value=m.salt;$("rack").value=m.rack;$("save").textContent="Save changes";$("addBox").open=true;$("name").focus()});
+  btn("Delete",async b=>{
+    if(b.textContent==="Delete"){b.textContent="Pakka delete? Dobara dabao";return}
+    try{await db.doc("meds/"+m.k).delete();items=items.filter(x=>x.k!==m.k);note="";render()}catch(e){fail()}
+  });
+  d.append(row);return d;
+}
+
+function render(){
+  const q=norm($("q").value),list=$("list");list.textContent="";
+  let found=items.filter(m=>!q||norm(m.name).includes(q)||norm(m.salt).includes(q));
+  found.sort((a,b)=>a.name.localeCompare(b.name));
+  $("status").textContent=note||(q?found.length+" result":items.length+" medicines saved");
+  if(q&&!found.length){
+    list.append(el("div","“"+$("q").value+"” list mein nahi mila.","none"));
+    if(q.length>3){
+      found=items.filter(m=>[m.name,m.salt].some(s=>dist(q,norm(s).slice(0,q.length))<=2));
+      if(found.length)list.append(el("p","Milte-julte naam (yeh alag medicine ho sakti hai, spelling check karo):"));
+    }
+  }
+  found.slice(0,50).forEach(m=>list.append(card(m)));
+  if(found.length>50)list.append(el("p","Aur dekhne ke liye naam type karo."));
+}
+
+function fail(){note="Save nahi hua. Internet check karke dobara try karo.";render()}
+async function save(m){
+  try{await db.doc("meds/"+m.k).set(m);items=items.filter(x=>x.k!==m.k).concat(m);note="";render();return true}
+  catch(e){fail();return false}
+}
+const make=(name,salt,rack)=>({k:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name,salt,rack,out:false});
+const exists=n=>items.some(m=>norm(m.name)===norm(n)&&(!editing||m.k!==editing.k));
+
+$("q").oninput=()=>{note="";render()};
+$("form").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  const [n,s,r]=["name","salt","rack"].map(i=>$(i).value.trim());
+  if(!n)return;
+  if(exists(n)){note=n+" pehle se list mein hai.";render();return}
+  busy=true;
+  if(await save(editing?{...editing,name:n,salt:s,rack:r}:make(n,s,r))){
+    editing=null;$("form").reset();$("save").textContent="Save medicine";note=n+" save ho gaya.";render();
+  }
+  busy=false;
+};
+$("bulk").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;busy=true;editing=null;
+  const lines=$("lines").value.split("\n").filter(l=>l.trim());
+  let added=0,i=0;
+  for(;i<lines.length;i++){
+    const [n,s="",r=""]=lines[i].split(",").map(x=>x.trim());
+    if(!n||exists(n))continue;
+    $("bulkBtn").textContent="Saving "+(i+1)+" / "+lines.length;
+    if(!await save(make(n,s,r)))break;
+    added++;
+  }
+  $("lines").value=lines.slice(i).join("\n");$("bulkBtn").textContent="Save all";
+  note=added+" add hui"+(i<lines.length?". Baaki box mein hain, dobara Save all dabao.":".");
+  busy=false;render();
+};
+
+async function load(){
+  try{
+    const snap=await db.collection("meds").get();
+    items=snap.docs.map(d=>d.data());
+    $("save").disabled=$("bulkBtn").disabled=false;render();
+  }catch(e){$("status").textContent="List load nahi hui. Internet aur Firebase rules check karo."}
+}
+if(firebaseConfig.apiKey==="PASTE_HERE"){
+  $("status").textContent="Pehle Firebase config paste karo.";
+}else{
+  firebase.initializeApp(firebaseConfig);
+  const auth=firebase.auth(),fs=firebase.firestore();
+  fs.enablePersistence().catch(()=>{});
+  $("login").onclick=()=>auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e=>{$("status").textContent="Login nahi hua: "+e.code});
+  $("logout").onclick=()=>auth.signOut();
+  auth.onAuthStateChanged(u=>{
+    $("login").hidden=!!u;$("app").hidden=!u;items=[];$("list").textContent="";note="";
+    if(!u){db=null;$("status").textContent="Apni list dekhne ke liye login karo.";return}
+    const p="users/"+u.uid+"/";
+    db={doc:x=>fs.doc(p+x),collection:x=>fs.collection(p+x)};
+    $("status").textContent="Stock list load ho rahi hai…";load();
+  });
+}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
